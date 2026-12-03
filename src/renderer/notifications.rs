@@ -158,32 +158,26 @@ impl Renderer {
             notif.app_name.trim()
         };
         let show_tag = !app_tag.is_empty();
-        let sub_text = notif.subtitle.trim();
-        let has_spaces = sub_text.contains(char::is_whitespace);
-        let (sub_lines, sub_sz) = if sub_text.is_empty() {
-            (Vec::new(), 12.2)
-        } else if !has_spaces && p.measure(sub_text, 11.5, Weight::Regular) > max_tw {
-            // Single unbroken URL / long filename: keep on 1 line and fade smoothly on right edge
-            (vec![sub_text.to_string()], 11.5)
+        let sub_normalized = notif
+            .subtitle
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let sub_sz = 12.2;
+        let sub_lines: Vec<String> = if sub_normalized.is_empty() {
+            Vec::new()
         } else {
-            p.wrap_lines_fit(sub_text, 12.2, 11.0, Weight::Regular, max_tw, 2)
+            vec![sub_normalized]
         };
 
         let line_gap = (p.eff_size(sub_sz) * 1.26).clamp(15.0, 18.0);
         let (row1_y, sub_y0, sub_step) = match sub_lines.len() {
             0 => (cy + 5.0, 0.0, 0.0),
-            1 => {
+            _ => {
                 if h >= 84.0 {
                     (33.0, 56.0, line_gap)
                 } else {
                     (29.5, 51.0, line_gap)
-                }
-            }
-            _ => {
-                if h >= 84.0 {
-                    (27.0, 48.0, line_gap)
-                } else {
-                    (24.5, 43.5, line_gap.min(17.5))
                 }
             }
         };

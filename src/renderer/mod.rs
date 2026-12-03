@@ -1272,8 +1272,11 @@ impl Renderer {
                 }
             }
 
-            // First-run subtle onboarding hint pill (`Ctrl+Alt+C`) until user presses hotkey or expands 3x
-            if !state.seen_hotkey_hint && state.idle_metric != IdleMetric::Minimal {
+            // First-run subtle onboarding hint pill until user presses hotkey or expands 3x
+            if !state.seen_hotkey_hint
+                && state.idle_metric != IdleMetric::Minimal
+                && let Some(toggle_hk) = state.hotkeys.get(crate::models::HotkeyAction::ToggleNotch)
+            {
                 let title_w = match state.idle_metric {
                     IdleMetric::Ram => p.measure("RAM 100%", title_fs, Weight::Bold),
                     IdleMetric::Minimal => 0.0,
@@ -1285,7 +1288,8 @@ impl Renderer {
                     }
                     IdleMetric::Clock => p.measure("00:00  -  00/00", title_fs, Weight::Bold),
                 };
-                let hint_txt = "Ctrl+Alt+C";
+                let hint_owned = toggle_hk.format_label();
+                let hint_txt = hint_owned.as_str();
                 let pill_w = (p.measure(hint_txt, 8.2, Weight::Semibold) + 12.0).clamp(58.0, 86.0);
                 let pill_h = 14.0;
                 let pill_x = badge_cx - 18.0 - pill_w;

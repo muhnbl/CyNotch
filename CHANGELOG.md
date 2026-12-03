@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.0.1 (2026-12-03)
+- **Customizable Global Hotkeys**: Added a **Global Hotkeys** section in Preferences (`System` tab) with click-to-record (`Press keys...`, `Esc` to cancel), `Clear` (disable), `Reset` to default, duplicate/modifier validation, and an amber `Conflict` badge if another app already owns the shortcut.
+- **Consistent 1-Line Notification Body**: Notification banners now keep the body text at its default `12.2` size on a single line (collapsing newlines to spaces) with a smooth right-edge fadeout instead of shrinking or wrapping to 2 lines.
+- **Temporary Shelf 24-Item Scroll & Animation Fix**: Capped the expanded Temporary Shelf height to 3 visible rows (12 items) with mouse-wheel scrolling (`shelf_scroll`) and a slim scrollbar indicator when holding more than 12 items, preventing screen overflow and open-animation glitches.
+
 ## v1.0.0 (2026-11-24)
 - First stable release (final major patch line promoted directly from v0.3.1 to v1.0.0).
 - **144Hz GPU Expand/Close & DWM Pipeline Overhaul**:

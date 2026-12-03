@@ -82,6 +82,7 @@ pub const WM_APP_SYNC_FROSTED: u32 = 0x8000 + 8;
 pub const WM_APP_UPDATE_TRAY: u32 = 0x8000 + 9;
 pub const WM_APP_HIGHRES_ANIM_TICK: u32 = 0x8000 + 10;
 const WM_APP_OLE_DROP: u32 = 0x8000 + 11;
+pub const WM_APP_SYNC_HOTKEYS: u32 = 0x8000 + 12;
 
 static PENDING_OLE_DROPS: Mutex<
     std::collections::VecDeque<(f32, f32, Vec<crate::shelf_dnd::DroppedPayload>)>,
@@ -471,6 +472,59 @@ pub fn request_purge() {
             );
         }
     }
+}
+
+pub fn request_sync_hotkeys() {
+    let raw = MAIN_HWND.load(Ordering::Acquire);
+    if raw != 0 {
+        unsafe {
+            let _ = PostMessageW(
+                HWND(raw as *mut std::ffi::c_void),
+                WM_APP_SYNC_HOTKEYS,
+                WPARAM(0),
+                LPARAM(0),
+            );
+        }
+    }
+}
+
+unsafe fn register_configured_hotkeys(hwnd: HWND) {
+    let _ = UnregisterHotKey(hwnd, HOTKEY_TOGGLE_NOTCH);
+    let _ = UnregisterHotKey(hwnd, HOTKEY_PURGE_RAM);
+    let _ = UnregisterHotKey(hwnd, HOTKEY_CAPTURE_SCREEN);
+
+    let cfg = get_global_state()
+        .and_then(|m| m.lock().ok().map(|s| s.hotkeys))
+        .unwrap_or_default();
+
+    let entries = [
+        (HOTKEY_TOGGLE_NOTCH, crate::models::HotkeyAction::ToggleNotch),
+        (HOTKEY_PURGE_RAM, crate::models::HotkeyAction::PurgeRam),
+        (HOTKEY_CAPTURE_SCREEN, crate::models::HotkeyAction::CaptureScreen),
+    ];
+
+    let mut conflicts = [false; 3];
+    for (id, action) in entries {
+        if let Some(binding) = cfg.get(action)
+            && binding.is_valid()
+        {
+            let ok = RegisterHotKey(
+                hwnd,
+                id,
+                HOT_KEY_MODIFIERS(binding.mods),
+                binding.vk,
+            )
+            .is_ok();
+            conflicts[action.index()] = !ok;
+        }
+    }
+
+    if let Some(m) = get_global_state()
+        && let Ok(mut st) = m.lock()
+    {
+        st.hotkey_conflicts = conflicts;
+    }
+    crate::settings_window::post_redraw();
 }
 
 pub fn request_quit() {
@@ -1433,19 +1487,7 @@ unsafe fn attach_hwnd_resources(hwnd: HWND) {
     );
     crate::borders::set_window_borderless(hwnd);
 
-    let _ = RegisterHotKey(
-        hwnd,
-        HOTKEY_TOGGLE_NOTCH,
-        MOD_CONTROL | MOD_ALT,
-        'C' as u32,
-    );
-    let _ = RegisterHotKey(hwnd, HOTKEY_PURGE_RAM, MOD_CONTROL | MOD_ALT, 'M' as u32);
-    let _ = RegisterHotKey(
-        hwnd,
-        HOTKEY_CAPTURE_SCREEN,
-        MOD_CONTROL | MOD_ALT,
-        'S' as u32,
-    );
+    register_configured_hotkeys(hwnd);
 
     let _ = AddClipboardFormatListener(hwnd);
     if !crate::shelf_dnd::register_drop_target(hwnd) {
@@ -2454,6 +2496,10 @@ unsafe fn wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
             }
             LRESULT(0)
         }
+        WM_APP_SYNC_HOTKEYS => {
+            register_configured_hotkeys(hwnd);
+            LRESULT(0)
+        }
         WM_HOTKEY => {
             let hotkey_id = wparam.0 as i32;
             if hotkey_id == HOTKEY_TOGGLE_NOTCH {
@@ -2602,13 +2648,14 @@ unsafe fn wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
                         }
                     }
                     NotchMode::Shelf => {
-                        let cols = if state.placement.is_vertical() { 2 } else { 4 };
+                        let cols = 4;
                         let total_rows = state.shelf_items.len().div_ceil(cols);
-                        let max_scroll = total_rows.saturating_sub(1);
+                        let max_scroll = total_rows.saturating_sub(3);
+                        let cur_scroll = state.shelf_scroll.min(max_scroll);
                         let next_scroll = if steps > 0 {
-                            state.shelf_scroll.saturating_sub(1)
+                            cur_scroll.saturating_sub(1)
                         } else {
-                            (state.shelf_scroll + 1).min(max_scroll)
+                            (cur_scroll + 1).min(max_scroll)
                         };
                         if next_scroll != state.shelf_scroll {
                             state.shelf_scroll = next_scroll;
@@ -3694,6 +3741,9 @@ unsafe fn wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
                 }
                 if eff.trigger_purge {
                     purge_trigger = true;
+                }
+                if eff.sync_hotkeys {
+                    register_configured_hotkeys(active_hwnd);
                 }
                 if eff.open_win_notif_settings {
                     let needs_privacy = get_global_state()

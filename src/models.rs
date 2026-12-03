@@ -433,6 +433,162 @@ impl ToggleId {
     ];
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum HotkeyAction {
+    ToggleNotch = 0,
+    PurgeRam = 1,
+    CaptureScreen = 2,
+}
+
+impl HotkeyAction {
+    pub const ALL: [HotkeyAction; 3] = [
+        HotkeyAction::ToggleNotch,
+        HotkeyAction::PurgeRam,
+        HotkeyAction::CaptureScreen,
+    ];
+
+    pub fn index(self) -> usize {
+        self as usize
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            HotkeyAction::ToggleNotch => "Toggle Notch",
+            HotkeyAction::PurgeRam => "Purge RAM",
+            HotkeyAction::CaptureScreen => "Capture Screen",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HotkeyBinding {
+    pub mods: u32,
+    pub vk: u32,
+}
+
+impl HotkeyBinding {
+    pub const MOD_ALT: u32 = 0x0001;
+    pub const MOD_CONTROL: u32 = 0x0002;
+    pub const MOD_SHIFT: u32 = 0x0004;
+    pub const MOD_WIN: u32 = 0x0008;
+
+    pub const fn new(mods: u32, vk: u32) -> Self {
+        Self { mods, vk }
+    }
+
+    pub fn is_valid(self) -> bool {
+        (self.mods & 0x000F) != 0 && self.vk != 0
+    }
+
+    pub fn format_label(self) -> String {
+        let mut parts: Vec<String> = Vec::with_capacity(5);
+        if self.mods & Self::MOD_CONTROL != 0 {
+            parts.push("Ctrl".to_string());
+        }
+        if self.mods & Self::MOD_ALT != 0 {
+            parts.push("Alt".to_string());
+        }
+        if self.mods & Self::MOD_SHIFT != 0 {
+            parts.push("Shift".to_string());
+        }
+        if self.mods & Self::MOD_WIN != 0 {
+            parts.push("Win".to_string());
+        }
+        parts.push(vk_to_label(self.vk));
+        parts.join("+")
+    }
+}
+
+fn vk_to_label(vk: u32) -> String {
+    match vk {
+        0x30..=0x39 | 0x41..=0x5A => ((vk as u8) as char).to_string(),
+        0x70..=0x87 => format!("F{}", vk - 0x70 + 1),
+        0x60..=0x69 => format!("Num{}", vk - 0x60),
+        0x08 => "Backspace".to_string(),
+        0x09 => "Tab".to_string(),
+        0x0D => "Enter".to_string(),
+        0x1B => "Esc".to_string(),
+        0x20 => "Space".to_string(),
+        0x21 => "PgUp".to_string(),
+        0x22 => "PgDn".to_string(),
+        0x23 => "End".to_string(),
+        0x24 => "Home".to_string(),
+        0x25 => "Left".to_string(),
+        0x26 => "Up".to_string(),
+        0x27 => "Right".to_string(),
+        0x28 => "Down".to_string(),
+        0x2D => "Ins".to_string(),
+        0x2E => "Del".to_string(),
+        0xBA => ";".to_string(),
+        0xBB => "=".to_string(),
+        0xBC => ",".to_string(),
+        0xBD => "-".to_string(),
+        0xBE => ".".to_string(),
+        0xBF => "/".to_string(),
+        0xC0 => "`".to_string(),
+        0xDB => "[".to_string(),
+        0xDC => "\\".to_string(),
+        0xDD => "]".to_string(),
+        0xDE => "'".to_string(),
+        _ => format!("0x{:02X}", vk),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HotkeyConfig {
+    pub toggle_notch: Option<HotkeyBinding>,
+    pub purge_ram: Option<HotkeyBinding>,
+    pub capture_screen: Option<HotkeyBinding>,
+}
+
+impl Default for HotkeyConfig {
+    fn default() -> Self {
+        let ctrl_alt = HotkeyBinding::MOD_CONTROL | HotkeyBinding::MOD_ALT;
+        Self {
+            toggle_notch: Some(HotkeyBinding::new(ctrl_alt, 'C' as u32)),
+            purge_ram: Some(HotkeyBinding::new(ctrl_alt, 'M' as u32)),
+            capture_screen: Some(HotkeyBinding::new(ctrl_alt, 'S' as u32)),
+        }
+    }
+}
+
+impl HotkeyConfig {
+    pub fn default_for(action: HotkeyAction) -> Option<HotkeyBinding> {
+        let def = Self::default();
+        def.get(action)
+    }
+
+    pub fn get(self, action: HotkeyAction) -> Option<HotkeyBinding> {
+        match action {
+            HotkeyAction::ToggleNotch => self.toggle_notch,
+            HotkeyAction::PurgeRam => self.purge_ram,
+            HotkeyAction::CaptureScreen => self.capture_screen,
+        }
+    }
+
+    pub fn set(&mut self, action: HotkeyAction, binding: Option<HotkeyBinding>) {
+        match action {
+            HotkeyAction::ToggleNotch => self.toggle_notch = binding,
+            HotkeyAction::PurgeRam => self.purge_ram = binding,
+            HotkeyAction::CaptureScreen => self.capture_screen = binding,
+        }
+    }
+
+    pub fn has_duplicate(self, action: HotkeyAction, binding: HotkeyBinding) -> bool {
+        HotkeyAction::ALL
+            .into_iter()
+            .filter(|&a| a != action)
+            .any(|a| self.get(a) == Some(binding))
+    }
+
+    pub fn label_for(self, action: HotkeyAction) -> String {
+        match self.get(action) {
+            Some(b) => b.format_label(),
+            None => "Disabled".to_string(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SettingEffects {
     pub redraw_notch: bool,
@@ -448,6 +604,7 @@ pub struct SettingEffects {
     pub request_notif_access: bool,
     pub play_sound: Option<crate::sound::NotificationSound>,
     pub sync_win_notif_sound_mute: Option<bool>,
+    pub sync_hotkeys: bool,
 }
 
 /// Pure exponential decay toward `target` with zero overshoot or bounce.
@@ -665,6 +822,10 @@ pub enum Action {
     ResetAllSettings,
     ToggleAutostart,
     ToggleChime,
+    StartRecordHotkey(HotkeyAction),
+    ClearHotkey(HotkeyAction),
+    ResetHotkey(HotkeyAction),
+    CancelRecordHotkey,
     Quit,
 }
 
@@ -1257,6 +1418,10 @@ pub struct AppState {
     pub hover_dwell_speed: HoverDwellSpeed,
     pub seen_hotkey_hint: bool,
     pub hotkey_hint_expand_count: u8,
+    pub hotkeys: HotkeyConfig,
+    pub hotkey_conflicts: [bool; 3],
+    pub hotkey_recording: Option<HotkeyAction>,
+    pub hotkey_error: Option<String>,
     pub lyric_size: LyricSize,
     pub lyric_style: LyricStyle,
     pub frosted_glass_enabled: bool,
@@ -1455,6 +1620,8 @@ struct PersistedConfig {
         notif_auto_clear_action_center: bool,
         #[serde(default)]
         notif_over_fullscreen: bool,
+        #[serde(default)]
+        hotkeys: HotkeyConfig,
         /// Config schema revision; < 2 means saved before the bridge became default-on.
         #[serde(default)]
         config_rev: u32,
@@ -1554,7 +1721,7 @@ impl AppState {
 
     pub fn base_expanded_height(&self) -> f32 {
         if self.mode == NotchMode::Shelf && !self.show_notif_history {
-            let rows = self.shelf_items.len().div_ceil(4).clamp(1, 6);
+            let rows = self.shelf_items.len().div_ceil(4).clamp(1, 3);
             Self::EXPANDED_HEIGHT + ((rows - 1) as f32) * 120.0
         } else {
             Self::EXPANDED_HEIGHT
@@ -2472,6 +2639,46 @@ impl AppState {
                     eff.sync_windows_borders = Some(false);
                 }
                 eff.sync_win_notif_sound_mute = Some(self.should_mute_windows_notif_sound());
+                eff.sync_hotkeys = true;
+            }
+            Action::StartRecordHotkey(hk) => {
+                if self.hotkey_recording == Some(hk) {
+                    self.hotkey_recording = None;
+                } else {
+                    self.hotkey_recording = Some(hk);
+                }
+                self.hotkey_error = None;
+            }
+            Action::CancelRecordHotkey => {
+                self.hotkey_recording = None;
+                self.hotkey_error = None;
+            }
+            Action::ClearHotkey(hk) => {
+                self.hotkey_recording = None;
+                self.hotkey_error = None;
+                self.hotkeys.set(hk, None);
+                self.hotkey_conflicts[hk.index()] = false;
+                self.save_config();
+                eff.sync_hotkeys = true;
+                eff.redraw_notch = true;
+            }
+            Action::ResetHotkey(hk) => {
+                self.hotkey_recording = None;
+                self.hotkey_error = None;
+                let def = HotkeyConfig::default_for(hk);
+                if let Some(b) = def
+                    && self.hotkeys.has_duplicate(hk, b)
+                {
+                    self.hotkey_error = Some(format!(
+                        "{} is already used by another CyNotch hotkey",
+                        b.format_label()
+                    ));
+                } else {
+                    self.hotkeys.set(hk, def);
+                    self.save_config();
+                    eff.sync_hotkeys = true;
+                    eff.redraw_notch = true;
+                }
             }
             Action::Quit => {
                 eff.quit_app = true;
@@ -2547,6 +2754,7 @@ impl AppState {
             notif_exclusive_mode: self.notif_exclusive_mode,
             notif_auto_clear_action_center: self.notif_auto_clear_action_center,
             notif_over_fullscreen: self.notif_over_fullscreen,
+            hotkeys: self.hotkeys,
             config_rev: CONFIG_REV,
         };
         serde_json::to_string_pretty(&cfg).unwrap_or_default()
@@ -2637,6 +2845,7 @@ impl AppState {
         self.notif_exclusive_mode = cfg.notif_exclusive_mode;
         self.notif_auto_clear_action_center = cfg.notif_auto_clear_action_center;
         self.notif_over_fullscreen = cfg.notif_over_fullscreen;
+        self.hotkeys = cfg.hotkeys;
         if self.is_hovered {
             self.target_width = self.expanded_width();
             self.target_height = self.expanded_height();
@@ -2821,6 +3030,7 @@ impl AppState {
         let mut notification_volume = 80;
                 let mut hover_dwell_speed = HoverDwellSpeed::Normal;
                 let mut seen_hotkey_hint = false;
+        let mut hotkeys = HotkeyConfig::default();
         let mut lyrics_enabled = true;
         let mut clipboard_watch_enabled = true;
         let mut capture_to_clipboard = true;
@@ -2884,6 +3094,7 @@ impl AppState {
             notification_volume = cfg.notification_volume.clamp(0, 100);
                         hover_dwell_speed = cfg.hover_dwell_speed;
                         seen_hotkey_hint = cfg.seen_hotkey_hint;
+            hotkeys = cfg.hotkeys;
             lyrics_enabled = cfg.lyrics_enabled;
             clipboard_watch_enabled = cfg.clipboard_watch_enabled;
             capture_to_clipboard = cfg.capture_to_clipboard;
@@ -3003,6 +3214,10 @@ impl AppState {
                         hover_dwell_speed,
                         seen_hotkey_hint,
                         hotkey_hint_expand_count: 0,
+                        hotkeys,
+                        hotkey_conflicts: [false; 3],
+                        hotkey_recording: None,
+                        hotkey_error: None,
             lyric_size,
             lyric_style,
             frosted_glass_enabled,
@@ -3145,6 +3360,10 @@ impl AppState {
             hover_dwell_speed: HoverDwellSpeed::Normal,
             seen_hotkey_hint: true,
             hotkey_hint_expand_count: 0,
+            hotkeys: HotkeyConfig::default(),
+            hotkey_conflicts: [false; 3],
+            hotkey_recording: None,
+            hotkey_error: None,
             lyric_size: LyricSize::Standard,
             lyric_style: LyricStyle::ClassicList,
             frosted_glass_enabled: true,
@@ -3345,6 +3564,30 @@ impl AppState {
         false
     }
 
+    /// Commits a newly recorded hotkey binding if `hotkey_recording` is active.
+    /// Returns `Ok(true)` if saved and hotkeys need re-registration, `Ok(false)` if not recording.
+    pub fn try_commit_recorded_hotkey(&mut self, binding: HotkeyBinding) -> Result<bool, &'static str> {
+        let Some(action) = self.hotkey_recording else {
+            return Ok(false);
+        };
+        if !binding.is_valid() {
+            let msg = "Include at least one modifier (Ctrl, Alt, Shift, Win)";
+            self.hotkey_error = Some(msg.to_string());
+            return Err(msg);
+        }
+        if self.hotkeys.has_duplicate(action, binding) {
+            let msg = "Already assigned to another CyNotch hotkey";
+            self.hotkey_error = Some(msg.to_string());
+            return Err(msg);
+        }
+        self.hotkeys.set(action, Some(binding));
+        self.hotkey_recording = None;
+        self.hotkey_error = None;
+        self.hotkey_conflicts[action.index()] = false;
+        self.save_config();
+        Ok(true)
+    }
+
     /// True when an active notification is Auto-Stashed inside the header Bell icon
     /// because the notch is currently expanded (zero overlap with workspace).
     pub fn is_notification_stashed(&self) -> bool {
@@ -3522,6 +3765,10 @@ impl AppState {
         self.notif_exclusive_mode = false;
         self.notif_auto_clear_action_center = false;
         self.notif_over_fullscreen = false;
+        self.hotkeys = HotkeyConfig::default();
+        self.hotkey_conflicts = [false; 3];
+        self.hotkey_recording = None;
+        self.hotkey_error = None;
         if self.notif_listener_status == "Off" {
             self.notif_listener_status = "Connecting...".to_string();
         }
@@ -4744,6 +4991,51 @@ impl AppState {
             assert!(
                 (st.target_width - banner_w).abs() < 1.0,
                 "active collapsed banner width must not be clobbered to idle pill"
+            );
+        }
+
+        #[test]
+        fn custom_hotkey_validation_and_persistence() {
+            let mut st = AppState::new_for_preview();
+            assert_eq!(
+                st.hotkeys.label_for(HotkeyAction::ToggleNotch),
+                "Ctrl+Alt+C"
+            );
+
+            // Require at least one modifier
+            st.apply_setting_action(Action::StartRecordHotkey(HotkeyAction::ToggleNotch));
+            assert!(st
+                .try_commit_recorded_hotkey(HotkeyBinding::new(0, 'K' as u32))
+                .is_err());
+
+            // Reject duplicate with PurgeRam (Ctrl+Alt+M)
+            assert!(st
+                .try_commit_recorded_hotkey(HotkeyBinding::new(
+                    HotkeyBinding::MOD_CONTROL | HotkeyBinding::MOD_ALT,
+                    'M' as u32
+                ))
+                .is_err());
+
+            // Accept valid non-duplicate combo
+            let ok = st
+                .try_commit_recorded_hotkey(HotkeyBinding::new(
+                    HotkeyBinding::MOD_CONTROL | HotkeyBinding::MOD_SHIFT,
+                    'N' as u32,
+                ))
+                .expect("valid hotkey");
+            assert!(ok);
+            assert_eq!(
+                st.hotkeys.label_for(HotkeyAction::ToggleNotch),
+                "Ctrl+Shift+N"
+            );
+
+            // Round-trip config JSON
+            let json = st.to_config_json();
+            let mut st2 = AppState::new_for_preview();
+            assert!(st2.apply_config_json(&json));
+            assert_eq!(
+                st2.hotkeys.label_for(HotkeyAction::ToggleNotch),
+                "Ctrl+Shift+N"
             );
         }
     }
