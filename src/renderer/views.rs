@@ -1222,8 +1222,12 @@ impl Renderer {
         p.global_alpha = prev_alpha * card_alpha;
 
         const COLS: usize = 4;
+        const MAX_VISIBLE_ROWS: usize = 3;
         let total = state.shelf_items.len();
-        let rows = total.div_ceil(COLS).clamp(1, 6);
+        let total_rows = total.div_ceil(COLS).max(1);
+        let rows = total_rows.min(MAX_VISIBLE_ROWS);
+        let max_scroll = total_rows.saturating_sub(MAX_VISIBLE_ROWS);
+        let scroll_row = state.shelf_scroll.min(max_scroll);
         let tile_h = 104.0;
         let gap = SP_4;
 
@@ -1297,7 +1301,16 @@ impl Renderer {
         }
 
         let sub = if total > 0 {
-            format!("{} / 24 parked  -  Click or drag out", total)
+            if max_scroll > 0 {
+                format!(
+                    "{} / 24 parked  -  Scroll ({}/{}) or drag out",
+                    total,
+                    scroll_row + 1,
+                    max_scroll + 1
+                )
+            } else {
+                format!("{} / 24 parked  -  Click or drag out", total)
+            }
         } else {
             "Drop anything or Ctrl+C  -  Click or drag out".to_string()
         };
@@ -1338,7 +1351,13 @@ impl Renderer {
                 );
             }
 
-            for (idx, item) in state.shelf_items.iter().take(24).enumerate() {
+            for (idx, item) in state
+                .shelf_items
+                .iter()
+                .skip(scroll_row * COLS)
+                .take(MAX_VISIBLE_ROWS * COLS)
+                .enumerate()
+            {
                 let col = idx % COLS;
                 let row = idx / COLS;
                 // Only the newly dropped item animates in. Existing tiles stay
@@ -1359,6 +1378,24 @@ impl Renderer {
                 p.push_scale_about(tx + tile_w * 0.5, ty + tile_h * 0.5, tile_sc);
                 Self::draw_shelf_bento_tile(p, item, tx, ty, tile_w, tile_h, false);
                 p.pop_scale_transform();
+            }
+            if max_scroll > 0 {
+                let track_x = margin_x + card_w - 8.0;
+                let track_y = grid_y + 2.0;
+                let track_h = (rows as f32 * (tile_h + gap) - gap - 4.0).max(24.0);
+                let thumb_h = (track_h * (MAX_VISIBLE_ROWS as f32 / total_rows as f32)).max(24.0);
+                let thumb_y = track_y
+                    + (track_h - thumb_h) * (scroll_row as f32 / max_scroll as f32);
+                p.global_alpha = prev_alpha * card_alpha;
+                p.rrect(track_x, track_y, 3.0, track_h, 1.5, rgba(255, 255, 255, 18));
+                p.rrect(
+                    track_x,
+                    thumb_y,
+                    3.0,
+                    thumb_h,
+                    1.5,
+                    rgba(192, 132, 252, 165),
+                );
             }
             if clip_grid {
                 p.pop_rect_clip();
@@ -1862,7 +1899,7 @@ impl Renderer {
 
         let r3_y = c0_y + 118.0;
         p.text(
-            "Hotkeys (C/M/S)",
+            "Toggle Hotkey",
             left_x + 18.0,
             r3_y + 15.0,
             11.5,
@@ -1883,13 +1920,17 @@ impl Renderer {
             rgba(192, 132, 252, 90),
             rgba(255, 255, 255, 20),
         );
-        p.text_center(
-            "Ctrl+Alt+C/M/S",
+        let toggle_lbl = state
+            .hotkeys
+            .label_for(crate::models::HotkeyAction::ToggleNotch);
+        p.text_center_fit(
+            &toggle_lbl,
             badge_x + badge_w / 2.0,
             r3_y + 14.8,
             9.2,
             Weight::Semibold,
             tok::cyno_violet_hi(),
+            badge_w - 10.0,
         );
         p.pop_scale_transform();
 

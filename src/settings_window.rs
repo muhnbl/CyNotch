@@ -6,8 +6,8 @@ use crate::dcomp_blur::{BlurSpec, CALIBRATED_BLUR_PX};
 use crate::font_d2d::{DWriteTextCache, Weight};
 use crate::icons::{self, Icon};
 use crate::models::{
-    Action, AppState, ExpandedSizePreset, HoverDwellSpeed, IdleMetric, NotchPlacement,
-    NotchSizePreset, NotchStyle, SettingsCategory, ToggleId, TypeScale,
+    Action, AppState, ExpandedSizePreset, HotkeyAction, HotkeyBinding, HoverDwellSpeed, IdleMetric,
+    NotchPlacement, NotchSizePreset, NotchStyle, SettingsCategory, ToggleId, TypeScale,
 };
 use crate::notifications;
 use crate::painter_d2d::{D2DResourceCache, Hit, PainterD2D, Rect, fade, lerp_color, rgba, tok};
@@ -710,8 +710,62 @@ unsafe fn settings_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             }
             LRESULT(0)
         }
-        WM_KEYDOWN => {
+        WM_KEYDOWN | WM_SYSKEYDOWN => {
             let vk = wparam.0 as u16;
+            let mut recording_handled = false;
+            let mut sync_hotkeys = false;
+            if let Some(state_mutex) = get_settings_state()
+                && let Ok(mut st) = state_mutex.lock()
+                && st.hotkey_recording.is_some()
+            {
+                recording_handled = true;
+                if vk == VK_ESCAPE.0 {
+                    st.hotkey_recording = None;
+                    st.hotkey_error = None;
+                } else if !matches!(
+                    VIRTUAL_KEY(vk),
+                    VK_CONTROL
+                        | VK_LCONTROL
+                        | VK_RCONTROL
+                        | VK_MENU
+                        | VK_LMENU
+                        | VK_RMENU
+                        | VK_SHIFT
+                        | VK_LSHIFT
+                        | VK_RSHIFT
+                        | VK_LWIN
+                        | VK_RWIN
+                ) {
+                    let mut mods = 0u32;
+                    if (GetKeyState(VK_CONTROL.0 as i32) & (0x8000u16 as i16)) != 0 {
+                        mods |= HotkeyBinding::MOD_CONTROL;
+                    }
+                    if (GetKeyState(VK_MENU.0 as i32) & (0x8000u16 as i16)) != 0 {
+                        mods |= HotkeyBinding::MOD_ALT;
+                    }
+                    if (GetKeyState(VK_SHIFT.0 as i32) & (0x8000u16 as i16)) != 0 {
+                        mods |= HotkeyBinding::MOD_SHIFT;
+                    }
+                    if ((GetKeyState(VK_LWIN.0 as i32) | GetKeyState(VK_RWIN.0 as i32))
+                        & (0x8000u16 as i16))
+                        != 0
+                    {
+                        mods |= HotkeyBinding::MOD_WIN;
+                    }
+                    if let Ok(true) = st.try_commit_recorded_hotkey(HotkeyBinding::new(mods, vk as u32))
+                    {
+                        sync_hotkeys = true;
+                    }
+                }
+            }
+            if recording_handled {
+                if sync_hotkeys {
+                    crate::window::request_sync_hotkeys();
+                    crate::window::post_redraw();
+                }
+                redraw_settings(hwnd);
+                return LRESULT(0);
+            }
             if vk == VK_ESCAPE.0 {
                 hide_settings_window(hwnd);
                 return LRESULT(0);
@@ -1055,6 +1109,9 @@ unsafe fn settings_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                         st.windows_transparency_enabled =
                             notifications::is_windows_transparency_enabled();
                     }
+                    if eff.sync_hotkeys {
+                        crate::window::request_sync_hotkeys();
+                    }
                     if eff.redraw_notch {
                         crate::window::post_redraw();
                     }
@@ -1149,7 +1206,7 @@ fn pane_content_height(cat: SettingsCategory) -> f32 {
         SettingsCategory::General => 222.0 + CARD_GAP + 436.0 + CARD_GAP + 196.0,
         SettingsCategory::Motion => 208.0 + CARD_GAP + 172.0,
         SettingsCategory::Notifications => 208.0 + CARD_GAP + 236.0 + CARD_GAP + 134.0,
-        SettingsCategory::System => 268.0 + CARD_GAP + 162.0,
+        SettingsCategory::System => 268.0 + CARD_GAP + 162.0 + CARD_GAP + 172.0,
     }
 }
 
@@ -3014,4 +3071,132 @@ fn draw_system_pane(
         cyno_tk::title(),
     );
     p.hit(q_x, act_y, tile_w, b_h, Action::Quit);
+
+    // Card 3: Global Hotkeys (h = 172)
+    let c3_y = c2_y + c2_h + card_gap + card_stagger_offset(pane_t, pane_dir, 2)
+        - card_stagger_offset(pane_t, pane_dir, 1);
+    let c3_h = 172.0;
+    apple_section_card(p, px, c3_y, pw, c3_h, 16.0);
+    p.text(
+        "Global Hotkeys",
+        ix,
+        c3_y + 22.5,
+        13.5,
+        Weight::Bold,
+        cyno_tk::title(),
+    );
+    let (sub_txt, sub_col) = if let Some(ref err) = state.hotkey_error {
+        (err.as_str(), rgba(251, 191, 36, 240))
+    } else {
+        (
+            "Click a shortcut to record, Esc to cancel",
+            cyno_tk::subtitle(),
+        )
+    };
+    p.text(sub_txt, ix, c3_y + 38.5, 9.8, Weight::Regular, sub_col);
+
+    for (idx, hk) in HotkeyAction::ALL.into_iter().enumerate() {
+        let ry = c3_y + 50.0 + (idx as f32) * 38.0;
+        let row_h = 33.0;
+        p.rrect(
+            ix,
+            ry,
+            inner_w,
+            row_h,
+            9.0,
+            rgba(255, 255, 255, 10),
+        );
+        p.text(
+            hk.label(),
+            ix + 12.0,
+            ry + 20.5,
+            11.2,
+            Weight::Semibold,
+            cyno_tk::title(),
+        );
+
+        let has_conflict = state.hotkey_conflicts[hk.index()];
+        if has_conflict {
+            let lbl_w = p.measure(hk.label(), 11.2, Weight::Semibold);
+            let cx = ix + 12.0 + lbl_w + 8.0;
+            let cw = 54.0;
+            let cy = ry + 7.5;
+            p.rrect(cx, cy, cw, 18.0, 9.0, rgba(245, 158, 11, 42));
+            p.rrect_stroke(cx, cy, cw, 18.0, 9.0, 1.0, rgba(245, 158, 11, 150));
+            p.text_center(
+                "Conflict",
+                cx + cw * 0.5,
+                cy + 12.2,
+                8.8,
+                Weight::Bold,
+                rgba(252, 211, 77, 255),
+            );
+        }
+
+        let reset_w = 50.0;
+        let clear_w = 48.0;
+        let key_w = 136.0;
+        let btn_h = 24.0;
+        let by = ry + 4.5;
+
+        let rx = ix + inner_w - reset_w - 8.0;
+        let r_ht = p.hot_t(rx, by, reset_w, btn_h);
+        p.tactile_surface_pill_t(rx, by, reset_w, btn_h, 7.5, r_ht, None);
+        p.text_center(
+            "Reset",
+            rx + reset_w * 0.5,
+            by + 15.5,
+            9.6,
+            Weight::Semibold,
+            lerp_color(cyno_tk::subtitle(), cyno_tk::title(), r_ht),
+        );
+        p.hit(rx, by, reset_w, btn_h, Action::ResetHotkey(hk));
+
+        let clx = rx - clear_w - 6.0;
+        let cl_ht = p.hot_t(clx, by, clear_w, btn_h);
+        p.tactile_surface_pill_t(clx, by, clear_w, btn_h, 7.5, cl_ht, None);
+        p.text_center(
+            "Clear",
+            clx + clear_w * 0.5,
+            by + 15.5,
+            9.6,
+            Weight::Semibold,
+            lerp_color(cyno_tk::subtitle(), cyno_tk::title(), cl_ht),
+        );
+        p.hit(clx, by, clear_w, btn_h, Action::ClearHotkey(hk));
+
+        let kx = clx - key_w - 8.0;
+        let is_rec = state.hotkey_recording == Some(hk);
+        let k_ht = p.hot_t(kx, by, key_w, btn_h);
+        let rec_tint = if is_rec {
+            Some(cyno_tk::accent())
+        } else if has_conflict {
+            Some(rgba(217, 119, 6, 255))
+        } else {
+            None
+        };
+        p.tactile_surface_pill_t(kx, by, key_w, btn_h, 7.5, k_ht.max(if is_rec { 0.7 } else { 0.0 }), rec_tint);
+        let key_lbl = if is_rec {
+            "Press keys...".to_string()
+        } else {
+            state.hotkeys.label_for(hk)
+        };
+        let k_col = if is_rec {
+            cyno_tk::accent_mist()
+        } else if state.hotkeys.get(hk).is_none() {
+            cyno_tk::subtitle()
+        } else {
+            cyno_tk::title()
+        };
+        p.text_center_fit(
+            &key_lbl,
+            kx + key_w * 0.5,
+            by + 15.5,
+            9.8,
+            Weight::Semibold,
+            k_col,
+            key_w - 10.0,
+        );
+        p.hit(kx, by, key_w, btn_h, Action::StartRecordHotkey(hk));
+    }
 }
